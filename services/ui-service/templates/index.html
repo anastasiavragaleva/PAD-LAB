@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Lucky Traffic Predictor (UI)</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 24px; max-width: 1100px; }
+    h1 { margin-bottom: 6px; }
+    .muted { color: #666; margin-top: 0; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; }
+    label { display: block; margin-top: 10px; font-size: 13px; color: #333; }
+    input, select { width: 100%; padding: 8px; margin-top: 6px; border-radius: 8px; border: 1px solid #ccc; }
+    button { padding: 10px 12px; border-radius: 10px; border: 0; cursor: pointer; margin-top: 12px; }
+    button.primary { background: #1a73e8; color: white; }
+    button.secondary { background: #eee; }
+    pre { background: #0b1020; color: #e6edf3; padding: 12px; border-radius: 12px; overflow: auto; max-height: 360px; }
+    .ok { color: #1b8a3b; font-weight: 600; }
+    .bad { color: #b3261e; font-weight: 600; }
+    hr { margin:16px 0; border:0; border-top:1px solid #eee; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Lucky – Traffic Predictor</h1>
+  <p class="muted">Web UI (localhost:3000) → UI service → API Gateway → microservices</p>
+
+  <div class="grid">
+    <div class="card">
+      <h3>1) Graph (Nodes & Edges)</h3>
+
+      <div class="row">
+        <div>
+          <label>New Node Name</label>
+          <input id="nodeName" placeholder="e.g. Botanica, Centru, Buiucani..."/>
+          <button class="secondary" onclick="addNode()">Add Node</button>
+        </div>
+        <div>
+          <label>Refresh Graph Data</label>
+          <button class="secondary" onclick="refreshGraph()">Refresh Nodes/Edges</button>
+          <div id="graphStatus" class="muted"></div>
+        </div>
+      </div>
+
+      <hr>
+
+      <h4>Add Edge</h4>
+      <div class="row">
+        <div>
+          <label>From Node</label>
+          <select id="edgeFrom"></select>
+        </div>
+        <div>
+          <label>To Node</label>
+          <select id="edgeTo"></select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Distance (km)</label>
+          <input id="edgeDist" type="number" step="0.1" placeholder="e.g. 3.5"/>
+        </div>
+        <div>
+          <label>Road Name (optional)</label>
+          <input id="edgeRoad" placeholder="e.g. Stefan cel Mare"/>
+        </div>
+      </div>
+
+      <button class="secondary" onclick="addEdge()">Add Edge</button>
+
+      <h4>Current Graph</h4>
+      <pre id="graphOut">{}</pre>
+    </div>
+
+    <div class="card">
+      <h3>2) Traffic → Features → Prediction</h3>
+
+      <h4>Sample Data</h4>
+      <button class="secondary" onclick="seedData()">Generate Sample Dataset</button>
+
+      <hr>
+
+      <h4>Add Observation</h4>
+      <label>Edge ID</label>
+      <input id="obsEdgeId" type="number" placeholder="e.g. 1" />
+      <div class="row">
+        <div>
+          <label>Timestamp (ISO)</label>
+          <input id="obsTs" placeholder="2025-12-22T08:10:00" />
+        </div>
+        <div>
+          <label>Speed (km/h)</label>
+          <input id="obsSpeed" type="number" step="0.1" placeholder="e.g. 22" />
+        </div>
+      </div>
+      <button class="secondary" onclick="addObservation()">Add Observation</button>
+
+      <hr>
+
+      <h4>Build Features</h4>
+      <button class="secondary" onclick="rebuildFeatures()">Rebuild (avg speed per hour)</button>
+
+      <hr>
+
+      <h4>Predict Route</h4>
+      <div class="row">
+        <div>
+          <label>From Node</label>
+          <select id="predFrom"></select>
+        </div>
+        <div>
+          <label>To Node</label>
+          <select id="predTo"></select>
+        </div>
+      </div>
+      <label>Departure Timestamp (ISO)</label>
+      <input id="predTs" placeholder="2025-12-22T08:00:00"/>
+
+      <button class="primary" onclick="predict()">Predict</button>
+
+      <h4>Result</h4>
+      <div id="status" class="muted"></div>
+      <pre id="out">{}</pre>
+    </div>
+  </div>
+
+<script>
+  async function jfetch(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      ...opts
+    });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = text; }
+    if (!res.ok) throw new Error(typeof data === "string" ? data : JSON.stringify(data));
+    return data;
+  }
+
+  function setStatus(msg, ok=true) {
+    const el = document.getElementById("status");
+    el.className = ok ? "ok" : "bad";
+    el.textContent = msg;
+  }
+
+  function fillSelect(selectId, nodes) {
+    const sel = document.getElementById(selectId);
+    sel.innerHTML = "";
+    for (const n of nodes) {
+      const opt = document.createElement("option");
+      opt.value = n.id;
+      opt.textContent = `${n.id}: ${n.name}`;
+      sel.appendChild(opt);
+    }
+  }
+
+  async function refreshGraph() {
+    const statusEl = document.getElementById("graphStatus");
+    statusEl.textContent = "Refreshing...";
+    try {
+      const nodes = await jfetch("/api/nodes");
+      const edges = await jfetch("/api/edges");
+      fillSelect("edgeFrom", nodes);
+      fillSelect("edgeTo", nodes);
+      fillSelect("predFrom", nodes);
+      fillSelect("predTo", nodes);
+      document.getElementById("graphOut").textContent = JSON.stringify({nodes, edges}, null, 2);
+      statusEl.textContent = `Loaded ${nodes.length} nodes, ${edges.length} edges.`;
+    } catch (e) {
+      statusEl.textContent = "Failed to load graph: " + e.message;
+    }
+  }
+
+  async function seedData() {
+    setStatus("Generating sample data...");
+    try {
+      const res = await jfetch("/api/seed-sample-data", {
+        method: "POST",
+        body: "{}"
+      });
+      await refreshGraph();
+      setStatus(
+        `Sample data ready ✅ Nodes=${res.nodes_created}, Edges=${res.edges_created}, Obs/edge=${res.observations_per_edge}`
+      );
+    } catch (e) {
+      setStatus("Sample data generation failed: " + e.message, false);
+    }
+  }
+
+  async function addNode() {
+    const name = document.getElementById("nodeName").value.trim();
+    if (!name) return;
+    try {
+      await jfetch("/api/nodes", { method: "POST", body: JSON.stringify({ name }) });
+      document.getElementById("nodeName").value = "";
+      await refreshGraph();
+    } catch (e) {
+      setStatus("Add node failed: " + e.message, false);
+    }
+  }
+
+  async function addEdge() {
+    const from_node = parseInt(document.getElementById("edgeFrom").value, 10);
+    const to_node = parseInt(document.getElementById("edgeTo").value, 10);
+    const distance_km = parseFloat(document.getElementById("edgeDist").value);
+    const road_name = document.getElementById("edgeRoad").value.trim() || null;
+
+    if (!from_node || !to_node || !distance_km) return;
+
+    try {
+      await jfetch("/api/edges", {
+        method: "POST",
+        body: JSON.stringify({ from_node, to_node, distance_km, road_name })
+      });
+      document.getElementById("edgeDist").value = "";
+      document.getElementById("edgeRoad").value = "";
+      await refreshGraph();
+    } catch (e) {
+      setStatus("Add edge failed: " + e.message, false);
+    }
+  }
+
+  async function addObservation() {
+    const edge_id = parseInt(document.getElementById("obsEdgeId").value, 10);
+    const ts = document.getElementById("obsTs").value.trim();
+    const speed_kmh = parseFloat(document.getElementById("obsSpeed").value);
+
+    if (!edge_id || !ts || !speed_kmh) return;
+
+    try {
+      await jfetch("/api/observations", {
+        method: "POST",
+        body: JSON.stringify({ edge_id, ts, speed_kmh })
+      });
+      setStatus("Observation added ✅");
+    } catch (e) {
+      setStatus("Observation failed: " + e.message, false);
+    }
+  }
+
+  async function rebuildFeatures() {
+    try {
+      const data = await jfetch("/api/rebuild-features", { method: "POST", body: "{}" });
+      setStatus(`Features rebuilt ✅ rows_written=${data.rows_written}`);
+    } catch (e) {
+      setStatus("Rebuild failed: " + e.message, false);
+    }
+  }
+
+  async function predict() {
+    const from_node = parseInt(document.getElementById("predFrom").value, 10);
+    const to_node = parseInt(document.getElementById("predTo").value, 10);
+    const depart_ts = document.getElementById("predTs").value.trim();
+
+    if (!from_node || !to_node || !depart_ts) return;
+
+    setStatus("Predicting...");
+    try {
+      const result = await jfetch("/api/predict", {
+        method: "POST",
+        body: JSON.stringify({ from_node, to_node, depart_ts })
+      });
+      setStatus("Prediction OK ✅");
+      document.getElementById("out").textContent = JSON.stringify(result, null, 2);
+    } catch (e) {
+      setStatus("Prediction failed: " + e.message, false);
+    }
+  }
+
+  // auto load on start
+  refreshGraph();
+</script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: lucky_postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - lucky_pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  ui-service:
+    build: ./services/ui-service
+    container_name: lucky_ui
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api-gateway
+
+  api-gateway:
+    build: ./services/api-gateway
+    container_name: lucky_gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      - graph-service
+      - traffic-data-service
+      - feature-service
+      - predictor-service
+
+  graph-service:
+    build: ./services/graph-service
+    container_name: lucky_graph
+    env_file: .env
+    ports:
+      - "8011:8011"
+    depends_on:
+      - postgres
+
+  traffic-data-service:
+    build: ./services/traffic-data-service
+    container_name: lucky_data
+    env_file: .env
+    ports:
+      - "8012:8012"
+    depends_on:
+      - postgres
+
+  feature-service:
+    build: ./services/feature-service
+    container_name: lucky_features
+    env_file: .env
+    ports:
+      - "8013:8013"
+    depends_on:
+      - postgres
+
+  predictor-service:
+    build: ./services/predictor-service
+    container_name: lucky_predictor
+    env_file: .env
+    ports:
+      - "8014:8014"
+    depends_on:
+      - postgres
+
+volumes:
+  lucky_pgdata:
